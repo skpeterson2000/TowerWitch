@@ -215,3 +215,69 @@ def position(timeout=2.0):
                 "sleuth": {"words": words, "quality": "3D" if gps["mode"] == 3 else "2D",
                            "advice": None, "source": "elmer-peer"}}
     return got
+
+
+# ------------------------------------------------- standing in for a fix
+# How long gpsd may go without a fix before ELMER's word is taken instead.
+# A receiver just switched on takes a minute or so to its first fix, and a
+# vehicle under a bridge loses one for seconds; neither is a reason to move
+# the station to wherever ELMER was typed. A receiver that has had nothing
+# for this long is one that is not going to - indoors, unplugged, or never
+# there - and the station would otherwise sit on the Minneapolis default.
+NO_FIX_GRACE = 60.0
+
+# Positions ELMER may report that are this program's own word coming back:
+# its broadcast heard by ELMER, and the state file ELMER reads.
+OURS = ("towerwitch-net", "towerwitch")
+
+
+class Follower:
+    """What to take from ELMER, one ask at a time, while there is no fix here.
+
+    ELMER's own fix - a receiver of its own, a phone, another ELMER's - is
+    taken every time, because a moving station moves. The QTH typed into
+    ELMER is taken when it is new: once when the standing-in starts, and
+    again whenever somebody types a different one. That is the point of
+    following it - type a new place into ELMER and TowerWitch goes there,
+    and fills its tables for there. The same QTH again is not news, and is
+    not sent round the program every five seconds.
+
+    step() takes what position() returned and answers with what to do:
+      ("position", lat, lon, words, quality, advice) - move there
+      ("status", words, quality, advice)             - only say so
+      None                                           - nothing new
+    """
+
+    def __init__(self):
+        self.qth = None
+
+    def reset(self):
+        """A fix of our own came back: the next standing-in starts afresh."""
+        self.qth = None
+
+    def step(self, got):
+        sleuth = (got or {}).get("sleuth") or {}
+        # ELMER rates TowerWitch's own broadcast, and its state file, as
+        # positions it holds. Taken back here they would be this program's
+        # word returned as ELMER's - once the Minneapolis default, on every
+        # screen in the house, with a receiver in none of them.
+        if got and got.get("located") and got.get("source") in OURS:
+            got = {"sleuth": sleuth, "qth": got.get("qth")}
+        if got and got.get("located"):
+            self.qth = None
+            return ("position", float(got["lat"]), float(got["lon"]),
+                    "via ELMER: %s" % (sleuth.get("words") or got.get("from") or "a position"),
+                    sleuth.get("quality") or "", sleuth.get("advice") or "")
+        q = (got or {}).get("qth")
+        if q and q.get("lat") is not None and q.get("lon") is not None:
+            here = (round(float(q["lat"]), 5), round(float(q["lon"]), 5))
+            if here != self.qth:
+                self.qth = here
+                return ("position", here[0], here[1],
+                        "via ELMER: the QTH on file (%s) - no fix from anywhere" % (q.get("short") or "typed"),
+                        "", sleuth.get("advice") or "")
+            return None
+        if got and not got.get("located") and sleuth.get("advice"):
+            return ("status", "via ELMER: %s" % (sleuth.get("words") or "no position"),
+                    "", sleuth.get("advice") or "")
+        return None

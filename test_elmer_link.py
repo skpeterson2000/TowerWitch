@@ -100,5 +100,31 @@ check("no local ELMER at all: the network still answers", elmer_link.position()[
 elmer_link._neighbours = None
 check("no ELMER anywhere", elmer_link.position(), None)
 
+# --- Following ELMER while there is no fix here. The QTH typed into ELMER
+# is taken once, and again only when somebody types a different one: that
+# is what moves TowerWitch, and its tables, to a place typed into ELMER.
+f = elmer_link.Follower()
+home = {"located": False, "qth": {"lat": 46.6, "lon": -94.3, "short": "EN26uo"}, "sleuth": {}}
+got = f.step(home)
+check("the QTH is taken the first time", (got[0], got[1], got[2]), ("position", 46.6, -94.3))
+check("its words say it is the QTH, not a fix", "QTH on file (EN26uo)" in got[3], True)
+check("the same QTH again is not news", f.step(home), None)
+moved = {"located": False, "qth": {"lat": 45.0, "lon": -110.0, "short": "DN45"}, "sleuth": {}}
+check("a different QTH typed into ELMER is followed", f.step(moved)[1:3], (45.0, -110.0))
+fix = {"located": True, "lat": 46.61, "lon": -94.31, "source": "phone", "from": "a phone",
+       "qth": moved["qth"], "sleuth": {"words": "a phone", "quality": "9 satellites"}}
+check("ELMER's own fix is taken every time", (f.step(fix)[1:3], f.step(fix)[1:3]), ((46.61, -94.31), (46.61, -94.31)))
+check("after a fix, the QTH is taken afresh", f.step(moved)[1:3], (45.0, -110.0))
+for src in ("towerwitch-net", "towerwitch"):
+    g = elmer_link.Follower()
+    echo = {"located": True, "lat": 44.9778, "lon": -93.265, "source": src,
+            "qth": home["qth"], "sleuth": {}}
+    check("our own word coming back (%s) is refused; the QTH is taken" % src, g.step(echo)[1:3], (46.6, -94.3))
+check("nothing at all: nothing done", elmer_link.Follower().step(None), None)
+check("no position, but advice: only said",
+      elmer_link.Follower().step({"located": False, "sleuth": {"words": "no fix", "advice": "move it"}})[0], "status")
+f.reset()
+check("reset: the same QTH is taken again", f.step(moved)[1:3], (45.0, -110.0))
+
 print("%d failed" % failed if failed else "all passed")
 sys.exit(1 if failed else 0)

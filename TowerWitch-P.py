@@ -7,6 +7,7 @@ import socket
 import json
 import csv
 import subprocess
+import threading
 import configparser
 import elmer_link
 import hallpass_link
@@ -609,9 +610,12 @@ class RadioReferenceAPI:
                 }
             ]
             
-            print(f"✓ Created initial seed data with {len(fallback_repeaters)} repeaters")
-            self.save_to_cache("repeaters", location_key, fallback_repeaters)
-            self.update_api_tracking(lat, lon)
+            # Shown, but not written to radio_cache. A file there is a lookup
+            # for that position as far as anything reading it knows - ELMER
+            # and repeater_service.py both read it - and this list is the
+            # same seven machines whatever was asked, so EN26 or Montana
+            # would have got Brainerd's repeaters as if found there.
+            print(f"✓ Using initial seed data with {len(fallback_repeaters)} repeaters (not cached)")
             return fallback_repeaters
             
         except Exception as e:
@@ -860,6 +864,12 @@ class GPSWorker(QThread):
             
             print("[SUCCESS] GPS Worker started - reading from gpspipe")
             logger.info("GPS Worker: Started gpspipe process")
+            # gpsd is here, but a receiver that never gets a fix - indoors,
+            # unplugged, or none on the machine at all - left the station on
+            # the Minneapolis default for good. After a minute with no fix,
+            # ELMER's word is taken instead, the way it is with no gpsd.
+            self.last_fix_at = time.time()
+            threading.Thread(target=self.stand_in_while_no_fix, daemon=True).start()
             
             message_count = 0
             last_speed_log = 0
@@ -883,7 +893,7 @@ class GPSWorker(QThread):
                         logger.debug(f"GPS Worker: Processed {message_count} messages")
                     
                     # Look for TPV (Time-Position-Velocity) messages
-                    if msg_class == 'SKY':
+                    if msg_class == 'SKY' and not getattr(self, 'borrowed', False):
                         sats = data.get('satellites') or []
                         used = sum(1 for x in sats if x.get('used'))
                         hdop = data.get('hdop')
@@ -919,6 +929,10 @@ class GPSWorker(QThread):
                             # mode: 0=no fix, 1=no fix, 2=2D, 3=3D
                             if mode >= 2:
                                 logger.debug(f"GPS Worker: Emitting GPS data - Lat:{lat:.6f}, Lon:{lon:.6f}, Speed:{speed:.2f}m/s")
+                                if getattr(self, 'borrowed', False):
+                                    logger.info("GPS: the receiver here has a fix again; ELMER's word is set aside")
+                                self.last_fix_at = time.time()
+                                self.borrowed = False
                                 # Emit GPS data to main thread (lat, lon, alt, speed, heading)
                                 self.gps_data_signal.emit(lat, lon, alt, speed, track)
                             else:
@@ -952,46 +966,58 @@ class GPSWorker(QThread):
     def borrow_from_elmer(self):
         """The suite's fix, every few seconds, for as long as this runs: the
         ELMER on this machine, or any ELMER on the network with a receiver
-        of its own; the local one's typed QTH once if nobody has a fix.
-        Quiet when there is no ELMER anywhere."""
-        said_qth = False
+        of its own; the QTH typed into the local one when nobody has a fix,
+        and again whenever a different one is typed. Quiet when there is no
+        ELMER anywhere."""
         self.borrowed = True
         heard = elmer_link.listen()
         if heard.error:
             logger.warning(f"GPS: cannot hear other ELMERs on udp/{heard.port}: {heard.error}")
+        follower = elmer_link.Follower()
         while self.running:
-            got = elmer_link.position()
-            sleuth = (got or {}).get("sleuth") or {}
-            # ELMER hears TowerWitch's own broadcast on UDP 12345 and rates
-            # it a 3D fix. Taken back here it would be this program's word
-            # returned as ELMER's, and once it happened to be the Minneapolis
-            # default: EN34ix on every screen in the house, with a receiver
-            # in none of them. What ELMER learned from a TowerWitch is not a
-            # position ELMER has.
-            if got and got.get("located") and got.get("source") == "towerwitch-net":
-                got = {"sleuth": sleuth}
-            if got and got.get("located"):
-                self.gps_data_signal.emit(float(got["lat"]), float(got["lon"]), 0.0, 0.0, 0.0)
-                self.gps_source_signal.emit(
-                    f"via ELMER: {sleuth.get('words') or got.get('from') or 'a position'}",
-                    sleuth.get("quality") or "", sleuth.get("advice") or "")
-                said_qth = False
-            elif got and got.get("qth") and not said_qth:
-                q = got["qth"]
-                logger.info(f"GPS: no fix anywhere; using the QTH ELMER has on file ({q.get('short')})")
-                self.gps_data_signal.emit(float(q["lat"]), float(q["lon"]), 0.0, 0.0, 0.0)
-                self.gps_source_signal.emit(
-                    f"via ELMER: the QTH on file ({q.get('short')}) - no fix from anywhere",
-                    "", sleuth.get("advice") or "")
-                said_qth = True
-            elif got and not got.get("located") and sleuth.get("advice"):
-                self.gps_source_signal.emit(
-                    f"via ELMER: {sleuth.get('words') or 'no position'}", "", sleuth.get("advice") or "")
+            self.take_from_elmer(follower.step(elmer_link.position()))
             for _ in range(10):
                 if not self.running:
                     return
                 time.sleep(0.5)
-    
+
+    def stand_in_while_no_fix(self):
+        """Beside gpspipe: while the receiver here has had no fix for
+        elmer_link.NO_FIX_GRACE, take ELMER's word, as borrow_from_elmer
+        does on a machine with no gpsd. A fix of our own sets it aside."""
+        follower = elmer_link.Follower()
+        listening = False
+        while self.running:
+            if time.time() - self.last_fix_at >= elmer_link.NO_FIX_GRACE:
+                if not listening:
+                    logger.info("GPS: no fix from the receiver here for a minute - asking ELMER")
+                    heard = elmer_link.listen()
+                    if heard.error:
+                        logger.warning(f"GPS: cannot hear other ELMERs on udp/{heard.port}: {heard.error}")
+                    listening = True
+                self.take_from_elmer(follower.step(elmer_link.position()))
+            else:
+                follower.reset()
+            for _ in range(10):
+                if not self.running:
+                    return
+                time.sleep(0.5)
+
+    def take_from_elmer(self, step):
+        """Act on what elmer_link.Follower decided: move, or only say so."""
+        if not step:
+            return
+        if step[0] == "position":
+            _, lat, lon, words, quality, advice = step
+            if "QTH on file" in words:
+                logger.info(f"GPS: no fix anywhere; using the QTH ELMER has on file ({lat:.4f}, {lon:.4f})")
+            self.borrowed = True
+            self.gps_data_signal.emit(lat, lon, 0.0, 0.0, 0.0)
+            self.gps_source_signal.emit(words, quality, advice)
+        else:
+            _, words, quality, advice = step
+            self.gps_source_signal.emit(words, quality, advice)
+
     def stop(self):
         self.running = False
 

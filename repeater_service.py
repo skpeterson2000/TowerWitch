@@ -133,6 +133,27 @@ def _from_csv(path, places):
     return out
 
 
+# The seed list TowerWitch-P.py hands out when it has nothing else - seven
+# machines around Brainerd and St. Cloud, the same whatever position was
+# asked. It used to be written into radio_cache under the position asked
+# about, so a file of it reads as a lookup for somewhere it never was.
+# Such a file is passed over, wherever it is: the calls and outputs are
+# what identify it.
+SEED = {("W0BTO", 146.76), ("KC0TZF", 147.3), ("W0AIH", 444.025), ("K0LFD", 145.35),
+        ("KC0YHM", 442.75), ("N0GWS", 145.23), ("W0RTN", 444.55)}
+
+
+def is_seed(rows):
+    """Whether a cached list is nothing but the seed list."""
+    keys = set()
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            return False
+        out = _num(row.get("output") or row.get("frequency"))
+        keys.add(((row.get("call") or "").strip().upper(), round(out, 3) if out is not None else None))
+    return bool(keys) and keys <= SEED
+
+
 def _from_cache(path):
     """One of TowerWitch's own cached lookups, already in the right shape."""
     try:
@@ -141,6 +162,9 @@ def _from_cache(path):
         log.warning("could not read %s: %s", path.name, problem)
         return []
     rows = payload.get("data") if isinstance(payload, dict) else payload
+    if is_seed(rows):
+        log.info("passing over %s: it is the seed list, not a lookup", path.name)
+        return []
     out = []
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict):
