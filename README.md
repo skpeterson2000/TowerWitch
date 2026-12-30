@@ -218,6 +218,34 @@ question at once. One set again nearby is taken as the same place, said
 more exactly. The Tkinter window starts at the unit's location too, but
 only TowerWitch-P sets it and shows the flag.
 
+### Giving a place
+
+**Set Manual Location** has one line, and takes the place however you
+have it. Type it and TowerWitch says what it read and shows the same
+place in every format, before you press **Set location**:
+
+| You have | Type it like |
+| --- | --- |
+| Decimal degrees | `42.0308, -93.6319` or `42.0308 N 93.6319 W` |
+| Degrees and decimal minutes | `42 01.848 N, 93 37.914 W` |
+| Degrees, minutes, seconds | `42°01'50.9"N 93°37'54.8"W` or `42 01 50.9 N 93 37 54.8 W` |
+| A Maidenhead grid square | `EN32` or `EN32ea` (its center) |
+| UTM | `15T 447693 4653389` |
+| MGRS or USNG | `15TVG4769253389` or `15T VG 47692 53389` |
+
+The marks for degrees, minutes and seconds may be left out, the letters
+may be small, and with N S E W the longitude may come first. What cannot
+be a place is not taken, and the line under the box says why.
+
+**Pick on a map** opens a map to tap the place on instead: drag to move
+it, the wheel or **+** and **−** to zoom, tap to mark, **Use this place**
+to take it. The map's pictures are fetched from openstreetmap.org while
+the map is open, so it needs the internet, and that site sees which area
+you look at. Nothing is fetched until you open the map, nothing about the
+unit goes with the request, and with no internet you can still type the
+place. TowerWitch draws the map itself, so it works the same on a
+Raspberry Pi 5, where a web view cannot start.
+
 ### OP25 Hand-off
 The ARMER tab's **Send to OP25** button posts the selected site to a running
 op25 `multi_rx` terminal. TowerWitch looks for one on this machine

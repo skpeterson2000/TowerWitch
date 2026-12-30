@@ -12,6 +12,8 @@ import configparser
 import elmer_link
 import hallpass_link
 import home_location
+import location_formats
+import map_pick
 import songbird_link
 import tempfile
 import requests
@@ -1278,17 +1280,46 @@ class EnhancedGPSWindow(QMainWindow):
                 font-size: 14px;
                 border: 2px solid #555555;
                 border-radius: 8px;
-                margin-top: 1ex;
-                padding-top: 12px;
+                /* Room above the frame for the title: with less than the
+                   title's own height the frame's top line ran through it. */
+                margin-top: 24px;
+                padding-top: 10px;
                 background-color: {secondary_bg};
                 color: {text_color};
             }}
             QGroupBox::title {{
                 subcontrol-origin: margin;
+                subcontrol-position: top left;
                 left: 10px;
-                padding: 0 10px 0 10px;
+                top: 2px;
+                padding: 0 6px 0 6px;
                 color: {accent_text};
                 font-size: 14px;
+            }}
+            /* The windows opened from this one (Utilities, Set Location,
+               the questions) are this window's color, not the desktop's
+               light gray with dark panels on it. */
+            QDialog, QMessageBox {{
+                background-color: {main_bg};
+                color: {text_color};
+            }}
+            QLineEdit, QComboBox {{
+                background-color: {main_bg};
+                color: {text_color};
+                border: 2px solid #666666;
+                border-radius: 6px;
+                padding: 8px 10px;
+                min-height: 28px;
+                font-size: 16px;
+                selection-background-color: {accent_bg};
+            }}
+            QLineEdit:focus, QComboBox:focus {{
+                border-color: {accent_bg};
+            }}
+            QComboBox QAbstractItemView {{
+                background-color: {secondary_bg};
+                color: {text_color};
+                selection-background-color: {accent_bg};
             }}
             QLabel {{
                 color: {text_color};
@@ -2122,7 +2153,7 @@ class EnhancedGPSWindow(QMainWindow):
         manual_location_btn.setFont(self.button_font)
         manual_location_btn.clicked.connect(self.open_location_dialog)
         manual_location_btn.setMinimumHeight(60)
-        manual_location_btn.setToolTip("Enter coordinates manually using various formats (DD, DMS, Grid, UTM, MGRS)")
+        manual_location_btn.setToolTip("Type the place in any format (latitude and longitude, grid square, UTM, MGRS) or pick it on a map")
         
         # IP Location button
         ip_location_btn = QPushButton("🌐 Get IP Location")
@@ -5569,210 +5600,109 @@ def calculate_bearing(lat1, lon1, lat2, lon2):
 # Main Application
 
 class LocationInputDialog(QDialog):
-    """Dialog for manual location entry with multiple input methods"""
-    
+    """Set Location: one line that takes a place however it is written
+    down (location_formats), a line under it saying what was understood,
+    in every format, and a map to pick the place from instead."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Set Location")
-        self.setFixedSize(500, 400)
+        self.setMinimumSize(720, 500)
         self.result_lat = None
         self.result_lon = None
         self.result_name = None
+        self.result_kind = None
         self.setup_ui()
-    
+
     def setup_ui(self):
         layout = QVBoxLayout(self)
-        
-        # Method selection
-        method_group = QGroupBox("Location Input Method")
-        method_layout = QVBoxLayout(method_group)
-        
-        self.method_combo = QComboBox()
-        self.method_combo.addItems([
-            "Decimal Degrees (DD)",
-            "Degrees Minutes Seconds (DMS)", 
-            "Maidenhead Grid Square",
-            "UTM Coordinates",
-            "MGRS Coordinates"
-        ])
-        self.method_combo.currentTextChanged.connect(self.on_method_changed)
-        method_layout.addWidget(self.method_combo)
-        
-        layout.addWidget(method_group)
-        
-        # Input fields (will be dynamically created)
-        self.input_group = QGroupBox("Coordinates")
-        self.input_layout = QFormLayout(self.input_group)
-        layout.addWidget(self.input_group)
-        
-        # Location name
-        name_group = QGroupBox("Location Name (Optional)")
-        name_layout = QFormLayout(name_group)
+        layout.setSpacing(10)
+
+        where_group = QGroupBox("Where")
+        where_layout = QVBoxLayout(where_group)
+        self.where_input = QLineEdit()
+        self.where_input.setPlaceholderText("Latitude and longitude, a grid square, UTM or MGRS")
+        self.where_input.setClearButtonEnabled(True)
+        self.where_input.textChanged.connect(self.read_where)
+        self.map_button = QPushButton("Pick on a map")
+        self.map_button.clicked.connect(self.pick_on_map)
+        where_row = QHBoxLayout()
+        where_row.addWidget(self.where_input, 1)
+        where_row.addWidget(self.map_button)
+        where_layout.addLayout(where_row)
+
+        self.examples = QLabel("Any of these:   " + "     ".join(location_formats.EXAMPLES))
+        self.examples.setWordWrap(True)
+        self.examples.setStyleSheet("color: #aaaaaa; font-size: 12px; padding: 2px 4px;")
+        where_layout.addWidget(self.examples)
+
+        self.understood = QLabel("")
+        self.understood.setWordWrap(True)
+        self.understood.setTextFormat(Qt.PlainText)
+        # Six lines: what it was read as, and the place in five formats.
+        self.understood.setMinimumHeight(128)
+        self.understood.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        where_layout.addWidget(self.understood)
+        layout.addWidget(where_group, 1)
+
+        name_group = QGroupBox("Name (optional)")
+        name_layout = QVBoxLayout(name_group)
         self.name_input = QLineEdit()
-        self.name_input.setPlaceholderText("e.g., Home, Office, Emergency Shelter...")
-        name_layout.addRow("Name:", self.name_input)
+        self.name_input.setPlaceholderText("Home, the EOC, the fairgrounds")
+        name_layout.addWidget(self.name_input)
         layout.addWidget(name_group)
-        
-        # Buttons
+
         button_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.ok_button = button_box.button(QDialogButtonBox.Ok)
+        self.ok_button.setText("Set location")
         button_box.accepted.connect(self.accept_location)
         button_box.rejected.connect(self.reject)
         layout.addWidget(button_box)
-        
-        # Initialize with decimal degrees
-        self.on_method_changed("Decimal Degrees (DD)")
-    
-    def on_method_changed(self, method):
-        """Update input fields based on selected method"""
-        # Clear existing inputs
-        while self.input_layout.count():
-            child = self.input_layout.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
-        
-        if method == "Decimal Degrees (DD)":
-            self.lat_input = QLineEdit()
-            self.lat_input.setPlaceholderText("e.g., 44.9778")
-            self.lon_input = QLineEdit()
-            self.lon_input.setPlaceholderText("e.g., -93.2650")
-            
-            self.input_layout.addRow("Latitude (°):", self.lat_input)
-            self.input_layout.addRow("Longitude (°):", self.lon_input)
-        
-        elif method == "Degrees Minutes Seconds (DMS)":
-            # Latitude DMS
-            self.lat_deg = QLineEdit()
-            self.lat_deg.setPlaceholderText("44")
-            self.lat_min = QLineEdit() 
-            self.lat_min.setPlaceholderText("58")
-            self.lat_sec = QLineEdit()
-            self.lat_sec.setPlaceholderText("40.1")
-            self.lat_dir = QComboBox()
-            self.lat_dir.addItems(["N", "S"])
-            
-            # Longitude DMS
-            self.lon_deg = QLineEdit()
-            self.lon_deg.setPlaceholderText("93")
-            self.lon_min = QLineEdit()
-            self.lon_min.setPlaceholderText("15")
-            self.lon_sec = QLineEdit()
-            self.lon_sec.setPlaceholderText("54.0")
-            self.lon_dir = QComboBox()
-            self.lon_dir.addItems(["E", "W"])
-            
-            # Create horizontal layouts for DMS inputs
-            lat_layout = QHBoxLayout()
-            lat_layout.addWidget(self.lat_deg)
-            lat_layout.addWidget(QLabel("°"))
-            lat_layout.addWidget(self.lat_min) 
-            lat_layout.addWidget(QLabel("'"))
-            lat_layout.addWidget(self.lat_sec)
-            lat_layout.addWidget(QLabel("\""))
-            lat_layout.addWidget(self.lat_dir)
-            
-            lon_layout = QHBoxLayout()
-            lon_layout.addWidget(self.lon_deg)
-            lon_layout.addWidget(QLabel("°"))
-            lon_layout.addWidget(self.lon_min)
-            lon_layout.addWidget(QLabel("'"))
-            lon_layout.addWidget(self.lon_sec)
-            lon_layout.addWidget(QLabel("\""))
-            lon_layout.addWidget(self.lon_dir)
-            
-            lat_widget = QWidget()
-            lat_widget.setLayout(lat_layout)
-            lon_widget = QWidget()
-            lon_widget.setLayout(lon_layout)
-            
-            self.input_layout.addRow("Latitude:", lat_widget)
-            self.input_layout.addRow("Longitude:", lon_widget)
-        
-        elif method == "Maidenhead Grid Square":
-            self.grid_input = QLineEdit()
-            self.grid_input.setPlaceholderText("e.g., EN34xr")
-            self.input_layout.addRow("Grid Square:", self.grid_input)
-        
-        elif method == "UTM Coordinates":
-            self.utm_zone = QLineEdit()
-            self.utm_zone.setPlaceholderText("e.g., 15")
-            self.utm_band = QComboBox()
-            self.utm_band.addItems(list("CDEFGHJKLMNPQRSTUVWX"))
-            self.utm_band.setCurrentText("T")
-            self.utm_easting = QLineEdit()
-            self.utm_easting.setPlaceholderText("e.g., 482384")
-            self.utm_northing = QLineEdit()
-            self.utm_northing.setPlaceholderText("e.g., 4979645")
-            
-            self.input_layout.addRow("Zone:", self.utm_zone)
-            self.input_layout.addRow("Band:", self.utm_band)
-            self.input_layout.addRow("Easting:", self.utm_easting)
-            self.input_layout.addRow("Northing:", self.utm_northing)
-        
-        elif method == "MGRS Coordinates":
-            self.mgrs_input = QLineEdit()
-            self.mgrs_input.setPlaceholderText("e.g., 15TVM8238479645")
-            self.input_layout.addRow("MGRS:", self.mgrs_input)
-    
-    def accept_location(self):
-        """Parse input and convert to decimal degrees"""
+        self.read_where("")
+
+    def say(self, text, good):
+        self.understood.setText(text)
+        self.understood.setStyleSheet("font-size: 14px; padding: 4px; color: %s;" % ("#7CFC9A" if good else "#ffb366"))
+
+    def read_where(self, text):
+        """Say what the line holds, as it is typed; Set location waits for a place."""
+        self.result_lat = self.result_lon = self.result_kind = None
+        if not text.strip():
+            self.say("", True)
+            self.ok_button.setEnabled(False)
+            return
         try:
-            method = self.method_combo.currentText()
-            
-            if method == "Decimal Degrees (DD)":
-                lat = float(self.lat_input.text().strip())
-                lon = float(self.lon_input.text().strip())
-            
-            elif method == "Degrees Minutes Seconds (DMS)":
-                # Parse latitude
-                lat_d = float(self.lat_deg.text().strip())
-                lat_m = float(self.lat_min.text().strip())
-                lat_s = float(self.lat_sec.text().strip())
-                lat = lat_d + lat_m/60 + lat_s/3600
-                if self.lat_dir.currentText() == "S":
-                    lat = -lat
-                
-                # Parse longitude
-                lon_d = float(self.lon_deg.text().strip())
-                lon_m = float(self.lon_min.text().strip())
-                lon_s = float(self.lon_sec.text().strip())
-                lon = lon_d + lon_m/60 + lon_s/3600
-                if self.lon_dir.currentText() == "W":
-                    lon = -lon
-            
-            elif method == "Maidenhead Grid Square":
-                grid = self.grid_input.text().strip().upper()
-                lat, lon = mh.to_location(grid)
-            
-            elif method == "UTM Coordinates":
-                zone = int(self.utm_zone.text().strip())
-                band = self.utm_band.currentText()
-                easting = float(self.utm_easting.text().strip())
-                northing = float(self.utm_northing.text().strip())
-                lat, lon = utm.to_latlon(easting, northing, zone, band)
-            
-            elif method == "MGRS Coordinates":
-                mgrs_str = self.mgrs_input.text().strip().upper()
-                m = mgrs.MGRS()
-                lat, lon = m.toLatLon(mgrs_str)
-            
-            # Validate coordinates
-            if not (-90 <= lat <= 90):
-                raise ValueError("Latitude must be between -90 and 90 degrees")
-            if not (-180 <= lon <= 180):
-                raise ValueError("Longitude must be between -180 and 180 degrees")
-            
-            # Store results
-            self.result_lat = lat
-            self.result_lon = lon
-            self.result_name = self.name_input.text().strip() or f"Manual ({method})"
-            
-            self.accept()
-            
+            lat, lon, kind = location_formats.parse(text)
         except ValueError as e:
-            QMessageBox.warning(self, "Invalid Input", f"Please check your coordinates:\n{str(e)}")
-        except Exception as e:
-            QMessageBox.critical(self, "Input Error", f"Error parsing coordinates:\n{str(e)}")
-    
+            self.say(str(e), False)
+            self.ok_button.setEnabled(False)
+            return
+        self.result_lat, self.result_lon, self.result_kind = lat, lon, kind
+        rows = location_formats.describe(lat, lon)
+        self.say("Read as %s.\n%s" % (kind, "\n".join("%s:  %s" % row for row in rows)), True)
+        self.ok_button.setEnabled(True)
+
+    def pick_on_map(self):
+        """Open the map at the place typed, or where TowerWitch is now."""
+        at = None
+        if self.result_lat is not None:
+            at = (self.result_lat, self.result_lon)
+        else:
+            owner = self.parent()
+            if owner is not None and hasattr(owner, "last_lat") and hasattr(owner, "last_lon"):
+                at = (owner.last_lat, owner.last_lon)
+        picker = map_pick.MapPickDialog(
+            self, at or (home_location.BUILT_IN["lat"], home_location.BUILT_IN["lon"]),
+            describe=lambda lat, lon: "grid %s" % location_formats.latlon_to_grid(lat, lon))
+        if picker.exec_() == QDialog.Accepted and picker.picked:
+            self.where_input.setText("%.6f, %.6f" % picker.picked)
+
+    def accept_location(self):
+        if self.result_lat is None:
+            return
+        self.result_name = self.name_input.text().strip() or "Manual (%s)" % self.result_kind
+        self.accept()
+
     def get_location(self):
         """Return the parsed location"""
         return self.result_lat, self.result_lon, self.result_name
