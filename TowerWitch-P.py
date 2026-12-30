@@ -11,6 +11,7 @@ import threading
 import configparser
 import elmer_link
 import hallpass_link
+import home_location
 import songbird_link
 import tempfile
 import requests
@@ -1187,8 +1188,9 @@ class EnhancedGPSWindow(QMainWindow):
             
             # Initialize with demo data if no GPS
             debug_print("Setting up GPS defaults...", "INFO")
-            self.last_lat = 44.9778  # Minneapolis default
-            self.last_lon = -93.2650
+            # The location set on this unit, or Minneapolis when none is
+            # (home_location).
+            self.last_lat, self.last_lon = self.start_position()
             # Where last_lat/last_lon came from: "none" (the default above),
             # "gps", "manual", "elmer" or "internet". Only gps and manual are
             # this program's own knowledge, and only they go out on the
@@ -1410,6 +1412,17 @@ class EnhancedGPSWindow(QMainWindow):
         header_layout.addWidget(self.gps_status, 1)
         
         self.main_layout.addWidget(header_frame)
+
+        # The caution flag (home_location): shown while the unit is away
+        # from the location set on it, and pressed to say it has moved.
+        self.away_flag = QPushButton("")
+        self.away_flag.setFont(self.label_font)
+        self.away_flag.setStyleSheet("QPushButton { color: #1a1200; background-color: #ffcc33; border: 2px solid #b38600; "
+                                     "border-radius: 6px; padding: 8px; font-size: 14px; font-weight: bold; }")
+        self.away_flag.setMinimumHeight(44)
+        self.away_flag.clicked.connect(self.answer_away_flag)
+        self.away_flag.hide()
+        self.main_layout.addWidget(self.away_flag)
         
         # Timer for updating date/time every second
         self.datetime_timer = QTimer()
@@ -2888,12 +2901,97 @@ class EnhancedGPSWindow(QMainWindow):
             self.populate_all_amateur_data()
             
             print(f"✅ Manual location set successfully")
+            if source == "manual":
+                self.settle_home(latitude, longitude, location_name)
+            self.update_away_flag()
             
         except ValueError as e:
             QMessageBox.warning(self, "Invalid Coordinates", str(e))
         except Exception as e:
             print(f"❌ Error setting manual location: {e}")
             QMessageBox.critical(self, "Location Error", f"Error setting location: {str(e)}")
+
+    # ------------------------------------------------- this unit's location
+    # Where the unit starts with no fix, and the caution flag while it is
+    # away from there. The rules are home_location's; this is the screen.
+
+    def unit_home(self):
+        if not hasattr(self, "_unit_home"):
+            self._unit_home = home_location.read()
+        return self._unit_home
+
+    def start_position(self):
+        """(lat, lon) to start at with no fix: the location set on this
+        unit, or the built-in place."""
+        lat, lon, _name, _own = home_location.start(self.unit_home())
+        return lat, lon
+
+    def keep_home(self, latitude, longitude, name):
+        """Make this the unit's location, and say so."""
+        try:
+            home = home_location.write(latitude, longitude, name)
+        except OSError as e:
+            print(f"⚠️ Could not save this unit's location: {e}")
+            QMessageBox.warning(self, "Location not saved",
+                                "This unit's location could not be saved:\n%s\n\n"
+                                "It is used until TowerWitch closes." % e)
+            home = {"lat": float(latitude), "lon": float(longitude),
+                    "name": str(name or "this unit's location"), "set": ""}
+        if home:
+            self._unit_home = home
+            print(f"🏠 This unit's location is now {home['name']}")
+        self.update_away_flag()
+
+    def ask_field_or_moved(self, miles, name):
+        """Field operations, or has the unit moved? True for moved."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("Away from this unit's location")
+        box.setText("This is %d miles from %s, the location set on this unit." % (round(miles), name))
+        box.setInformativeText("Field operations keeps %s as this unit's location, and TowerWitch starts "
+                               "there next time.\n\nMoved here makes this place the unit's location." % name)
+        field = box.addButton("Field operations", QMessageBox.RejectRole)
+        moved = box.addButton("Moved here", QMessageBox.AcceptRole)
+        box.setDefaultButton(field)
+        box.exec_()
+        return box.clickedButton() is moved
+
+    def settle_home(self, latitude, longitude, name):
+        """The operator has set a location by hand: what that means for
+        the unit's own (home_location.on_manual)."""
+        home = self.unit_home()
+        what = home_location.on_manual(home, latitude, longitude)
+        if what == "ask":
+            miles = home_location.away(home, latitude, longitude)
+            if not self.ask_field_or_moved(miles, home["name"]):
+                print(f"🧭 Field operations: {home['name']} stays this unit's location")
+                return
+        self.keep_home(latitude, longitude, name)
+
+    def update_away_flag(self):
+        """Show the caution flag while the position in use is away from
+        the location set on this unit; hide it otherwise."""
+        if not hasattr(self, "away_flag"):
+            return
+        said = home_location.flag(self.unit_home(), getattr(self, "last_lat", None), getattr(self, "last_lon", None),
+                                  getattr(self, "position_source", "none"))
+        if said is None:
+            self.away_flag.hide()
+            return
+        self.away_flag.setText("⚠ " + said["text"])
+        self.away_flag.show()
+
+    def answer_away_flag(self):
+        """The flag pressed: has the unit moved here for good?"""
+        home = self.unit_home()
+        said = home_location.flag(home, getattr(self, "last_lat", None), getattr(self, "last_lon", None),
+                                  getattr(self, "position_source", "none"))
+        if said is None:
+            self.away_flag.hide()
+            return
+        if self.ask_field_or_moved(said["miles"], home["name"]):
+            name = getattr(self, "manual_location_name", "") if getattr(self, "manual_location_mode", False) else ""
+            self.keep_home(self.last_lat, self.last_lon, name or getattr(self, "nearest_town", "") or "")
 
     def update_location_displays(self, latitude, longitude):
         """Update location display tables with new coordinates"""
@@ -3009,12 +3107,12 @@ class EnhancedGPSWindow(QMainWindow):
             else:
                 print("📍 No previous GPS data available, waiting for new GPS fix...")
                 # Set default location while waiting for GPS
-                self.last_lat = 44.9778  # Minneapolis default
-                self.last_lon = -93.2650
+                self.last_lat, self.last_lon = self.start_position()
                 self.position_source = "none"
                 self.set_table_item_text_with_color(self.location_items['lat_value'], "Waiting for GPS...")
                 self.set_table_item_text_with_color(self.location_items['lon_value'], "Waiting for GPS...")
             
+            self.update_away_flag()
             print("✅ Returned to GPS tracking mode")
             
         except Exception as e:
@@ -3724,6 +3822,7 @@ class EnhancedGPSWindow(QMainWindow):
         self.last_gps_altitude = altitude
         self.last_gps_speed = speed
         self.last_gps_heading = heading
+        self.update_away_flag()
         
         # Update GPS table with proper colors
         self.set_table_item_text_with_color(self.location_items['lat_value'], f"{latitude:.6f}°")
@@ -4013,8 +4112,7 @@ class EnhancedGPSWindow(QMainWindow):
             user_lat = self.last_lat
             user_lon = self.last_lon
         else:
-            user_lat = 44.9778  # Default to Minneapolis
-            user_lon = -93.2650
+            user_lat, user_lon = self.start_position()
         
         # Initialize Skywarn caching if not exists
         if not hasattr(self, 'cached_skywarn_data'):
@@ -4285,9 +4383,8 @@ class EnhancedGPSWindow(QMainWindow):
             user_lon = self.last_lon
             print(f"📊 Calculating NOAA frequencies from {user_lat:.4f},{user_lon:.4f}")
         else:
-            user_lat = 44.9778  # Default to Minneapolis
-            user_lon = -93.2650
-            print("📍 Using default location (Minneapolis) for NOAA frequency calculations")
+            user_lat, user_lon = self.start_position()
+            print("📍 Using the starting location for NOAA frequency calculations")
         
         # Set NOAA color (weatherly blue)
         noaa_color = QColor(70, 130, 180)  # Steel blue for weather services
@@ -4407,8 +4504,7 @@ class EnhancedGPSWindow(QMainWindow):
             user_lat = self.last_lat
             user_lon = self.last_lon
         else:
-            user_lat = 44.9778  # Default to Minneapolis
-            user_lon = -93.2650
+            user_lat, user_lon = self.start_position()
         
         # Check if we need to refresh the regional API cache
         should_refresh = False
@@ -4625,8 +4721,7 @@ class EnhancedGPSWindow(QMainWindow):
             user_lat = self.last_lat
             user_lon = self.last_lon
         else:
-            user_lat = 44.9778  # Default to Minneapolis
-            user_lon = -93.2650
+            user_lat, user_lon = self.start_position()
         
         # Use cached API data if available, but prefer comprehensive static data when API is limited
         api_repeaters = []

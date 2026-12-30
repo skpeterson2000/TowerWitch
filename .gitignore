@@ -39,6 +39,9 @@ towerwitch_config.ini
 
 # Application state (saved between sessions)
 towerwitch_state.json
+# Where this unit is, set by its operator (home_location.py). Never published.
+towerwitch_location.json
+towerwitch_location.json.new
 
 # IDE files
 .vscode/

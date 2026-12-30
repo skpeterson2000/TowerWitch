@@ -12,6 +12,7 @@ from tkinter import ttk, messagebox, filedialog
 import configparser
 import os
 import sys
+import home_location
 import json
 import csv
 # The single-instance lock, on whichever platform this is. fcntl is POSIX
@@ -336,12 +337,13 @@ class GPSWorker:
         return None
 
     def _send_demo_data(self):
-        """Send demo GPS data - Minneapolis coordinates"""
-        # Minneapolis elevation is ~260 meters (~853 feet MSL)
+        """Send demo GPS data: the location set on this unit, or Minneapolis
+        when none is (home_location)."""
+        start_lat, start_lon, _name, _own = home_location.start(home_location.read())
         self.callback({
-            'lat': 44.9778,
-            'lon': -93.2650,
-            'alt': 260.0,  # meters
+            'lat': start_lat,
+            'lon': start_lon,
+            'alt': 260.0,  # meters; Minneapolis's, and only a stand-in
             'time': datetime.now().isoformat(),
             'mode': 0,  # 0 = Demo mode (not a real fix)
             'satellites_used': 0,
@@ -842,11 +844,15 @@ class TowerWitchTkinter:
         self.op25_client.start()
 
 
-        # GPS data - use saved state or fall back to Minneapolis
-        self.last_lat = saved_state.get('last_lat', 44.9778)
-        self.last_lon = saved_state.get('last_lon', -93.2650)
+        # GPS data - use saved state, or fall back to the location set on
+        # this unit, or to Minneapolis when none is (home_location). This
+        # window does not set that location or raise the caution flag;
+        # TowerWitch-P does.
+        self.start_lat, self.start_lon, start_name, _own = home_location.start(home_location.read())
+        self.last_lat = saved_state.get('last_lat', self.start_lat)
+        self.last_lon = saved_state.get('last_lon', self.start_lon)
         self.gps_worker = None
-        self.nearest_town = saved_state.get('nearest_town', "Minneapolis, MN")
+        self.nearest_town = saved_state.get('nearest_town', start_name)
         self.last_geocode_time = 0  # Rate limiting for geocoding (60 sec intervals)
         self.last_tower_update = 0  # Rate limiting for tower distance updates
         self.update_counter = 0  # Counter for staggered updates
@@ -4409,7 +4415,7 @@ class TowerWitchTkinter:
                                                      self.last_lat, self.last_lon)
             
             # Check if this is first real GPS data (moving from demo default)
-            is_first_real_gps = (old_lat == 44.9778 and old_lon == -93.2650) and not gps_data.get('demo', False)
+            is_first_real_gps = (old_lat == self.start_lat and old_lon == self.start_lon) and not gps_data.get('demo', False)
             
             if is_first_real_gps:
                 print(f"[INFO] First real GPS position: {self.last_lat:.6f}, {self.last_lon:.6f}")

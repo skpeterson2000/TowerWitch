@@ -191,6 +191,33 @@ on each line (2 MB, three kept), so a run can be laid against `journalctl`
 and gpsd's own record. `[GPS]` lines every 30 s give position, speed, heading,
 fix, satellites and distance from the loaded data.
 
+### This unit's location
+
+Until a receiver has a fix, TowerWitch has to start somewhere, and on a
+machine with no receiver it stays there. The place built into the program
+is Minneapolis. Nothing about where your unit sits is in the program.
+
+Set a location with **Set Manual Location** and it becomes this unit's
+own: TowerWitch starts there from then on, in place of Minneapolis. It is
+kept in `towerwitch_location.json` beside the program, readable by you
+alone, and git ignores it. Only a location you set by hand is kept; a fix,
+ELMER's word and a guess from the internet connection never are.
+
+A unit travels. Once a location is set, a position more than 25 miles
+from it means one of two things, and only you know which:
+
+- **Field operations.** You are out with the unit and it will go home.
+  A yellow flag under the top line says so and how far: "Field
+  operations: 31 mi from Ames." The tables are for where you are; the
+  unit's location is not touched.
+- **Moved here.** The unit lives here now. Tap the flag and answer
+  **Moved here**, and the present position becomes the unit's location.
+
+Setting a manual location that far from the unit's own asks the same
+question at once. One set again nearby is taken as the same place, said
+more exactly. The Tkinter window starts at the unit's location too, but
+only TowerWitch-P sets it and shows the flag.
+
 ### OP25 Hand-off
 The ARMER tab's **Send to OP25** button posts the selected site to a running
 op25 `multi_rx` terminal. TowerWitch looks for one on this machine
