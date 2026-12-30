@@ -69,12 +69,18 @@ fi
 # where the font is installed but too far down the list for Qt to find
 "$SCRIPT_DIR/emoji_font.sh" || true
 
-# Check GPS daemon
-if command_exists gpsd; then
+# Check GPS daemon. gpsd lives in /usr/sbin, which is not on an ordinary
+# user's path on Debian or Raspberry Pi OS, so look there too; and one
+# that is running is found, wherever it was put.
+gpsd_exists() {
+    command_exists gpsd || [ -x /usr/sbin/gpsd ] || [ -x /usr/local/sbin/gpsd ] || pgrep -x gpsd > /dev/null
+}
+
+if gpsd_exists; then
     echo -e "${GREEN}✅ gpsd found${NC}"
     
     # Check if gpsd is running
-    if pgrep gpsd > /dev/null; then
+    if pgrep -x gpsd > /dev/null; then
         echo -e "${GREEN}✅ gpsd is running${NC}"
     else
         echo -e "${YELLOW}⚠️  gpsd not running, attempting to start...${NC}"
