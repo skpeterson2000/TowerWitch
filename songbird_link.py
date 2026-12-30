@@ -1,36 +1,38 @@
-"""RAVEN, from TowerWitch: a frequency handed to the receiver.
+"""SongBird, from TowerWitch: a frequency handed to the receiver.
 
-TowerWitch knows what is on the air near the station; RAVEN is the radio
+TowerWitch knows what is on the air near the station; SongBird is the radio
 that can listen to it. This is the hand-off between them: a repeater or a
-weather channel picked from a table lands on RAVEN's dial, or in its
+weather channel picked from a table lands on SongBird's dial, or in its
 memory list, without anybody typing the frequency twice.
 
-RAVEN's console at http://127.0.0.1:7283 takes a POST /api/tune. If its
+SongBird's console at http://127.0.0.1:7283 takes a POST /api/tune. If its
 audio is running the retune is immediate; if nobody is listening yet the
 console picks the frequency up the moment it is. Either way TowerWitch
 does not open the console: the lesson of the ELMER button was that a
 program opening another program's page puts a second copy of it on the
 screen, and the operator is better placed than we are to know whether
-RAVEN's window is already up.
+SongBird's window is already up.
 
-RAVEN normally runs on the machine with the HackRF, which is usually this
-one. When it is on a Pi across the bench, RAVEN_URL says where.
+SongBird normally runs on the machine with the HackRF, which is usually this
+one. When it is on a Pi across the bench, SONGBIRD_URL says where.
 """
 import json
 import os
 import urllib.error
 import urllib.request
 
-URL = os.environ.get("RAVEN_URL", "http://127.0.0.1:7283/")
+# SongBird was called RAVEN until 2026-12-30; a setup from before then says
+# RAVEN_URL, which is still read when SONGBIRD_URL is not set.
+URL = os.environ.get("SONGBIRD_URL") or os.environ.get("RAVEN_URL") or "http://127.0.0.1:7283/"
 
-# TowerWitch's mode column, in its own words, to the demodulator RAVEN names.
+# TowerWitch's mode column, in its own words, to the demodulator SongBird names.
 # Sideband without a side named goes upper above 10 MHz and lower below, the
-# convention RAVEN's SSB detector follows itself.
+# convention SongBird's SSB detector follows itself.
 MODES = {"FM": "nfm", "NFM": "nfm", "WFM": "wfm", "AM": "am", "USB": "usb", "LSB": "lsb"}
 
 
 def mode_for(text, mhz=None):
-    """RAVEN's mode name for a table's mode cell, nfm when in doubt."""
+    """SongBird's mode name for a table's mode cell, nfm when in doubt."""
     words = str(text or "").upper().replace("/", " ").split()
     for word in words:
         if word in MODES:
@@ -70,11 +72,11 @@ def _post(path, body, timeout):
         except (ValueError, OSError):
             return None, str(exc)
     except (OSError, ValueError) as exc:
-        return None, "RAVEN is not answering at %s (%s)" % (URL, exc)
+        return None, "SongBird is not answering at %s (%s)" % (URL, exc)
 
 
 def answering(timeout=0.8):
-    """Whether a RAVEN is answering where we expect one."""
+    """Whether a SongBird is answering where we expect one."""
     try:
         with urllib.request.urlopen(URL + "api/health", timeout=timeout):
             return True
@@ -83,21 +85,21 @@ def answering(timeout=0.8):
 
 
 def tune(mhz, mode="nfm", timeout=2.0):
-    """Put a frequency on RAVEN's dial. Returns (message, reason): the
+    """Put a frequency on SongBird's dial. Returns (message, reason): the
     message is what to tell the operator when it worked, the reason is
     why it did not, and one of them is empty."""
     got, reason = _post("api/tune", {"freq_mhz": float(mhz), "mode": mode}, timeout)
     if reason:
         return "", reason
     if got.get("applied") == "live":
-        return "RAVEN is on %.4f MHz %s" % (float(mhz), mode.upper()), ""
-    return "RAVEN will take %.4f MHz %s when its console starts listening" % (float(mhz), mode.upper()), ""
+        return "SongBird is on %.4f MHz %s" % (float(mhz), mode.upper()), ""
+    return "SongBird will take %.4f MHz %s when its console starts listening" % (float(mhz), mode.upper()), ""
 
 
 def remember(name, mhz, mode="nfm", timeout=2.0):
-    """Add a channel to RAVEN's memory list. Returns (message, reason)."""
+    """Add a channel to SongBird's memory list. Returns (message, reason)."""
     got, reason = _post("api/memories", {"name": str(name or "")[:40], "mhz": float(mhz), "mode": mode}, timeout)
     if reason:
         return "", reason
     item = got.get("memory") or {}
-    return "%s is in RAVEN's memories at %.4f MHz" % (item.get("name") or name, float(mhz)), ""
+    return "%s is in SongBird's memories at %.4f MHz" % (item.get("name") or name, float(mhz)), ""
