@@ -65,6 +65,10 @@ if [ ${#MISSING_PACKAGES[@]} -gt 0 ]; then
     done
 fi
 
+# The emoji on the labels and buttons: one font setting for this user,
+# where the font is installed but too far down the list for Qt to find
+"$SCRIPT_DIR/emoji_font.sh" || true
+
 # Check GPS daemon
 if command_exists gpsd; then
     echo -e "${GREEN}✅ gpsd found${NC}"

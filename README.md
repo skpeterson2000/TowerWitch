@@ -88,6 +88,15 @@ cp towerwitch_config.ini.example towerwitch_config.ini
 python3 TowerWitch-P.py
 ```
 
+The launcher also sees to the emoji on TowerWitch's labels and buttons. A
+Pi can have the color emoji font and still draw empty boxes, because the
+font is too far down the system's list for Qt to find. `towerwitch.sh`
+runs `emoji_font.sh`, which copies one small font setting to
+`~/.config/fontconfig/conf.d/75-emoji-fallback.conf`. It asks for no
+password, applies to every program you start, and is undone by deleting
+that file. Where the font itself is missing it says so, and how to get
+it: `sudo apt install fonts-noto-color-emoji`.
+
 **Note:** TowerWitch ships no repeater or public-safety data. See *Your data, not ours* below.
 
 ## Configuration
