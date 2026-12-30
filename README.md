@@ -286,6 +286,14 @@ send_interval = 25
 - **Configurable** - Port, IP, interval, and tower count
 - **Smart Timing** - Automatic rate limiting to prevent spam
 
+**What the packet says about position:** `gps_lat` and `gps_lon` are sent
+only when the position is TowerWitch's own, from its receiver or set by
+hand. `position_source` says where the position in use comes from
+(`none`, `gps`, `manual`, `elmer`, `internet`), and `position_name` is
+the name a hand-set place was given. The packet goes out every interval,
+and at once when a place is set or let go. ELMER takes the fix; SITREP,
+on the same unit, stands where it says for field operations.
+
 **Test UDP Reception:**
 ```bash
 # Use included test listener

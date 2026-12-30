@@ -2676,6 +2676,15 @@ class EnhancedGPSWindow(QMainWindow):
                 self.udp_error_count = 0
                 
                 print(f"✓ UDP broadcasting configured for {self.udp_broadcast_ip}:{self.udp_port}")
+                # The packet used to go out only when the tower table was
+                # rebuilt, which is when the position changes: a place set
+                # by hand was said once and never again, and a listener that
+                # started later never heard it. Now it goes out every
+                # interval whatever happens (send_udp_armer_data keeps the
+                # interval itself; this only asks).
+                self.udp_heartbeat = QTimer(self)
+                self.udp_heartbeat.timeout.connect(self.send_udp_armer_data)
+                self.udp_heartbeat.start(2000)
             else:
                 self.udp_socket = None
                 print("UDP broadcasting disabled in configuration")
@@ -2731,6 +2740,16 @@ class EnhancedGPSWindow(QMainWindow):
                 'source': 'TowerWitch',
                 'gps_lat': self.last_lat if ours else None,
                 'gps_lon': self.last_lon if ours else None,
+                # Where the position in use comes from (none, gps, manual,
+                # elmer, internet), whether or not it goes out above, and
+                # the name a hand-set one was given. SITREP, in field
+                # operations, stands where a gps or manual one says, goes
+                # home on "none", and stays put while one is only borrowed
+                # (a receiver with no fix in a tunnel has not gone home).
+                # ELMER reads neither.
+                'position_source': getattr(self, 'position_source', 'none'),
+                'position_name': (getattr(self, 'manual_location_name', '') or ''
+                                  if getattr(self, 'position_source', 'none') == 'manual' else ''),
                 'speed_mps': self.last_speed if hasattr(self, 'last_speed') else None,
                 'is_vehicle_speed': self.is_vehicle_speed if hasattr(self, 'is_vehicle_speed') else False,
                 'closest_armer_towers': closest_towers
@@ -2920,6 +2939,7 @@ class EnhancedGPSWindow(QMainWindow):
             # Set manual location mode flag
             self.manual_location_mode = True
             self.manual_location_name = location_name
+            self.last_udp_send = 0      # say so on the network now, not in 25 seconds
             
             # Update location variables
             self.last_lat = latitude
@@ -3150,6 +3170,7 @@ class EnhancedGPSWindow(QMainWindow):
                 self.set_table_item_text_with_color(self.location_items['lon_value'], "Waiting for GPS...")
             
             self.update_away_flag()
+            self.last_udp_send = 0      # say so on the network now
             print("✅ Returned to GPS tracking mode")
             
         except Exception as e:
