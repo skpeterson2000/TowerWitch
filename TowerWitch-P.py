@@ -428,8 +428,12 @@ class RadioReferenceAPI:
     def find_nearby_cached_data(self, data_type, location_key):
         """Find cached data from nearby locations when exact location cache doesn't exist"""
         try:
-            # Parse current location from key
+            # Parse current location from key. The Skywarn and NOAA keys
+            # begin with the kind's own name ("skywarn_46.123_-94.123_100"),
+            # and so do their files, after the kind the file name starts with.
             parts = location_key.split('_')
+            if parts and parts[0] == data_type:
+                parts = parts[1:]
             if len(parts) >= 3:
                 current_lat = float(parts[0])
                 current_lon = float(parts[1])
@@ -445,6 +449,8 @@ class RadioReferenceAPI:
                     try:
                         # Extract location from filename
                         filename_parts = cache_file.replace('.json', '').split('_')
+                        if len(filename_parts) > 1 and filename_parts[1] == data_type:
+                            del filename_parts[1]
                         if len(filename_parts) >= 3:
                             cache_lat = float(filename_parts[1])
                             cache_lon = float(filename_parts[2])
@@ -4184,7 +4190,7 @@ class EnhancedGPSWindow(QMainWindow):
                     print("✓ Using live Skywarn data from Radio Reference")
                 else:
                     # Check cache
-                    cached = self.radio_api.load_from_cache("skywarn", f"{user_lat:.3f}_{user_lon:.3f}_100")
+                    cached = self.radio_api.load_from_cache("skywarn", f"skywarn_{user_lat:.3f}_{user_lon:.3f}_100")
                     if cached:
                         api_data = cached
                         self.cached_skywarn_data = cached
